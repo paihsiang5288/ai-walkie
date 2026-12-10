@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#070b14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>AI 對講機</title>
+<style>
+:root{--bg:#070b14;--ink:#e6f1ff;--mute:#8aa0bf;--glow:#5eeaff;--hot:#ff6fb5;--ok:#3dff8a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(800px 500px at 50% 0%,rgba(94,234,255,.16),transparent 60%),linear-gradient(rgba(94,234,255,.08) 1px,transparent 1px) 0 0/100% 28px,linear-gradient(90deg,rgba(94,234,255,.08) 1px,transparent 1px) 0 0/28px 100%,var(--bg);
+color:var(--ink);font:16px/1.5 "Noto Sans TC",system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:space-between;
+padding:calc(20px + env(safe-area-inset-top)) 20px calc(28px + env(safe-area-inset-bottom));overflow:hidden;user-select:none;-webkit-user-select:none}
+h1{margin:0;font-size:22px;letter-spacing:.08em;text-shadow:0 0 16px rgba(94,234,255,.6)}
+h1 b{color:var(--glow)}
+.crew{display:flex;gap:14px;margin-top:8px;font-size:13px;color:var(--mute)}
+.crew span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;background:var(--c);box-shadow:0 0 8px var(--c)}
+canvas{width:100%;max-width:520px;height:160px}
+#st{min-height:1.6em;font-size:17px;font-weight:700;color:var(--mute);text-align:center;transition:color .2s}
+#st.rec{color:var(--hot)}#st.ok{color:var(--ok)}#st.err{color:#ff8f5e}
+.wrap{position:relative;width:200px;height:200px;display:grid;place-items:center}
+.ring{position:absolute;inset:0;border-radius:50%;border:2px solid var(--glow);opacity:.35}
+.on .ring{border-color:var(--hot);animation:ring 1.2s ease-out infinite}.on .ring:nth-child(2){animation-delay:.4s}.on .ring:nth-child(3){animation-delay:.8s}
+@keyframes ring{from{transform:scale(.8);opacity:.9}to{transform:scale(1.5);opacity:0}}
+#ptt{position:relative;width:150px;height:150px;border-radius:50%;border:0;cursor:pointer;touch-action:none;
+background:radial-gradient(circle at 35% 30%,#7ff3ff,#0b8bb0 55%,#05344a);box-shadow:0 0 40px rgba(94,234,255,.55),inset 0 -8px 20px rgba(0,0,0,.35);color:#04121c;display:grid;place-items:center;transition:transform .12s}
+.on #ptt{transform:scale(1.08);background:radial-gradient(circle at 35% 30%,#ffb3d9,#d61f7c 55%,#4a0a2a);box-shadow:0 0 60px rgba(255,111,181,.8),inset 0 -8px 20px rgba(0,0,0,.35);color:#fff}
+#ptt svg{width:56px;height:56px}
+.hint{color:var(--mute);font-size:13px;text-align:center}
+#setup{display:none;text-align:center;color:#ff8f5e}
+@media(prefers-reduced-motion:reduce){.on .ring{animation:none}}
+</style>
+</head>
+<body>
+<header style="text-align:center"><h1><b>AI</b> 對講機</h1>
+<div class="crew"><span style="--c:#ff8f5e">小可</span><span style="--c:#ff6fb5">布丁</span><span style="--c:#4fffc3">小星</span></div></header>
+<canvas id="wave" aria-hidden="true"></canvas>
+<div id="st" role="status">按住下面的按鈕說話</div>
+<div class="wrap" id="wrap"><div class="ring"></div><div class="ring"></div><div class="ring"></div>
+<button id="ptt" aria-label="按住說話"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg></button></div>
+<div class="hint" id="hint">放開後會送進「AI 團隊會議室」，大家的回答在會議室裡聽</div>
+<div id="setup">這個連結少了通關碼，請用小可給你的完整連結打開。</div>
+<script>
+{
+const $=id=>document.getElementById(id);
+const topic=(location.hash||'').slice(1).replace(/[^A-Za-z0-9_-]/g,'');
+if(topic.length<16){$('setup').style.display='block';$('ptt').disabled=true}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR){$('st').textContent='這支手機的瀏覽器不支援語音辨識，請改用 Chrome 或 Safari 開啟';$('ptt').disabled=true}
+let rec=null,text='',holding=false,raf=0;
+const cv=$('wave'),g=cv.getContext('2d');
+function size(){cv.width=cv.clientWidth*devicePixelRatio;cv.height=cv.clientHeight*devicePixelRatio}size();addEventListener('resize',size);
+let t0=0;
+function draw(){const W=cv.width,H=cv.height;g.clearRect(0,0,W,H);
+  let lvl=holding?0.35+0.35*Math.abs(Math.sin(t0*1.7))*Math.random():0.04;
+  t0+=0.08;const cols=holding?['#ff6fb5','#5eeaff','#4fffc3']:['#5eeaff'];
+  cols.forEach((c,k)=>{g.beginPath();g.lineWidth=2.5*devicePixelRatio;g.strokeStyle=c;g.shadowColor=c;g.shadowBlur=14*devicePixelRatio;
+    for(let x=0;x<=W;x+=4){const p=x/W;const env=Math.sin(Math.PI*p);const y=H/2+Math.sin(p*14+t0*(1+k*.4)+k)*env*(H*0.42)*(holding?lvl+0.08:0.05);x?g.lineTo(x,y):g.moveTo(x,y)}g.stroke()});
+  raf=requestAnimationFrame(draw)}
+draw();
+function say(cls,msg){$('st').className=cls;$('st').textContent=msg}
+function down(e){e.preventDefault();if(holding||$('ptt').disabled)return;holding=true;text='';$('wrap').classList.add('on');say('rec','聆聽中…');
+  if(navigator.vibrate)navigator.vibrate(30);
+  rec=new SR();rec.lang='zh-TW';rec.continuous=true;rec.interimResults=true;
+  rec.onresult=ev=>{let f='';for(let i=0;i<ev.results.length;i++)f+=ev.results[i][0].transcript;text=f};
+  rec.onerror=ev=>{if(ev.error==='not-allowed')say('err','麥克風被擋住了，請在瀏覽器設定允許麥克風')};
+  try{rec.start()}catch(err){}}
+function up(e){if(e)e.preventDefault();if(!holding)return;holding=false;$('wrap').classList.remove('on');say('','辨識中…');
+  const r=rec;rec=null;if(!r)return;let done=false;
+  const finish=()=>{if(done)return;done=true;send(text.trim())};r.onend=finish;try{r.stop()}catch(err){finish()}setTimeout(finish,2500)}
+async function send(t){if(!t){say('err','沒聽到聲音，按住再說一次');return}
+  try{const res=await fetch('https://ntfy.sh/'+topic,{method:'POST',body:t});if(!res.ok)throw 0;say('ok','已送出，大家聽到了');if(navigator.vibrate)navigator.vibrate([20,40,20])}
+  catch(err){say('err','送不出去，請檢查網路再試一次')}
+  setTimeout(()=>{if(!holding)say('','按住下面的按鈕說話')},3000)}
+const b=$('ptt');b.addEventListener('pointerdown',down);b.addEventListener('pointerup',up);b.addEventListener('pointercancel',up);b.addEventListener('pointerleave',up);
+b.addEventListener('contextmenu',e=>e.preventDefault());
+}
+</script>
+</body>
+</html>
